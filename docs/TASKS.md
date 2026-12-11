@@ -2,15 +2,15 @@
 
 已歸檔任務的查詢方式請參考 [歷史任務索引](tasks/README.md)。
 
-## 歸檔工作規則調整紀錄
+## 歸檔來源管理驗收並升版 0.2.0
 
 - 狀態：`[DONE]`
 - 執行日期：2026-12-11
 - 完成日期：2026-12-11
-- 最小範圍：依使用者要求歸檔目前已完成的「調整 repo 工作規則」，建立歷史入口、功能分類與月份索引；本次歸檔操作留在本清單。
-- 主要文件：`docs/TASKS.md`、`docs/tasks/README.md`、`docs/tasks/archives/workflow.md`、`docs/tasks/logs/2026-12.md`。
-- 驗收方式與通過條件：核對摘要、原執行與完成日期及驗證結果；確認分類與月份索引連結有效、紀錄無重複，再移除已歸檔原工項。
-- 驗證責任：Agent 驗證即可，屬文件搬移與索引檢查，不需要使用者操作驗證。
-- 實際驗證結果：已核對一項歸檔摘要、原執行與完成日期、驗證責任及結果；歷史索引與月份紀錄的相對連結均指向存在檔案，無重複歸檔。確認保存成功後移除原工項，本次歸檔操作依規則留在清單。
-- 尚待驗證：無；不需要使用者操作驗證。
-- 阻塞：無。
+- 最小範圍：記錄使用者已驗收來源管理功能，歸檔既有五項已完成工項；將 package minor 版號由 0.1.0 升至 0.2.0。本檔案變更 slice 完成後，依使用者授權 commit 並 push，Git 結果於對話回報。
+- 主要文件：TASKS、歷史 archives／logs／索引、Cargo.toml、Cargo.lock。
+- 驗收方式：核對歸檔內容、日期與連結；執行格式、Clippy、測試及 Release 編譯，確認 Cargo.toml 與 Cargo.lock 版本一致。
+- 驗證責任：Agent 驗證即可；使用者已於 2026-12-11 明確回報前一階段「已經驗收」，本次無新增 UI 行為。
+- 實際結果：五項工項已歸檔至來源管理及工作流程歷史；核對日期、內容、五筆月份索引、無重複項目及有效相對連結後，從 TASKS 移除原紀錄。本次歸檔操作留在 TASKS，不納入本批歸檔。
+- 版本與檢查：Cargo.toml、Cargo.lock 的 package 版本均為 0.2.0；`cargo check --offline`、`cargo fmt --check`、`cargo clippy --all-targets --locked --offline -- -D warnings`、`cargo test --locked --offline`（43 項）、`pwsh -File .\build.ps1 -Offline` 全部通過；Release 產物為 `target/release/wotr-portrait-manager.exe`。
+- 尚待驗證與阻塞：無；不需要新增使用者操作驗證。後續依已授權指示提交並推送。

@@ -118,7 +118,18 @@ pub fn scan(
                     continue;
                 }
             };
-            if canonical.starts_with(&cache_root) || !visited.insert(storage::path_key(&canonical))
+            let internal = canonical.components().any(|c| {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .starts_with(crate::source_ops::TEMP_PREFIX)
+            }) || cache_root.parent().is_some_and(|app| {
+                ["history", "source-history"]
+                    .iter()
+                    .any(|name| canonical.starts_with(app.join(name)))
+            });
+            if internal
+                || canonical.starts_with(&cache_root)
+                || !visited.insert(storage::path_key(&canonical))
             {
                 continue;
             }
@@ -140,6 +151,13 @@ pub fn scan(
                     }
                 };
                 let path = entry.path();
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(crate::source_ops::TEMP_PREFIX)
+                {
+                    continue;
+                }
                 if storage::is_link(&path).unwrap_or(true) {
                     continue;
                 }

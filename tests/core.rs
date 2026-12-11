@@ -445,7 +445,9 @@ fn crop_exports_exact_png_sizes_and_preserves_independent_frames() {
         .to_rgb8();
     assert_eq!(*left.get_pixel(100, 100), Rgb([255, 0, 0]));
     assert_eq!(*right.get_pixel(100, 100), Rgb([0, 0, 255]));
-    let stored: CropRecipe = storage::read_json(&output.join("recipe.json")).unwrap();
+    let portable: CropRecipe = storage::read_json(&output.join("recipe.json")).unwrap();
+    assert!(portable.original.is_relative());
+    let stored = imaging::load_recipe(&output.join("recipe.json")).unwrap();
     assert_eq!(
         storage::hash_file(&stored.original).unwrap(),
         storage::hash_file(&original).unwrap()

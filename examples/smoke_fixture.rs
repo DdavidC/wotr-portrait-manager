@@ -41,10 +41,23 @@ fn main() -> Result<()> {
                 .save_with_format(dest.join(slot.name()), ImageFormat::Png)?;
         }
     }
-    let sources = vec![SourceRoot {
-        id: "smoke-source".into(),
-        path: source,
-    }];
+    let archive = root.join("organized");
+    fs::create_dir_all(archive.join("角色分類"))?;
+    fs::create_dir_all(source.join("晨曦騎士/附帶空目錄"))?;
+    fs::write(
+        source.join("晨曦騎士/說明.txt"),
+        "這份說明會隨肖像組一起移動。",
+    )?;
+    let sources = vec![
+        SourceRoot {
+            id: "smoke-source".into(),
+            path: source,
+        },
+        SourceRoot {
+            id: "organized-source".into(),
+            path: archive,
+        },
+    ];
     let assets = scan::scan(
         &sources,
         &[],

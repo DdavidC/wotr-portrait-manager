@@ -69,7 +69,7 @@ pub fn create_portrait(dir: &Path, name: &str, recipe: &CropRecipe) -> Result<Pa
         let original = workspace.join("original.source");
         fs::copy(&recipe.original, &original)?;
         let stored = CropRecipe {
-            original,
+            original: PathBuf::from("original.source"),
             frames: recipe.frames,
         };
         storage::write_json(&workspace.join("recipe.json"), &stored)?;
@@ -83,6 +83,27 @@ pub fn create_portrait(dir: &Path, name: &str, recipe: &CropRecipe) -> Result<Pa
         let _ = fs::remove_dir_all(&workspace);
     }
     result
+}
+
+/// Resolve both portable recipes and the absolute paths saved by version 0.1.
+pub fn load_recipe(path: &Path) -> Result<CropRecipe> {
+    let mut recipe: CropRecipe = storage::read_json(path)?;
+    let parent = path.parent().context("裁切設定缺少目錄")?;
+    let owned_original = parent.join("original.source");
+    if owned_original.is_file() {
+        recipe.original = owned_original;
+    } else if recipe.original.is_relative() {
+        if recipe
+            .original
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            bail!("裁切原圖路徑不可跳脫肖像組");
+        }
+        recipe.original = parent.join(&recipe.original);
+    }
+    storage::ensure_safe_path(&recipe.original)?;
+    Ok(recipe)
 }
 pub fn normalize_asset(dir: &Path, asset: &PortraitAsset) -> Result<PathBuf> {
     if asset.is_original() {

@@ -14,8 +14,11 @@ use wotr_portrait_manager::{
     deploy::{self, DeploymentPlan, DeploymentRecord},
     imaging,
     model::*,
-    scan, storage,
+    scan, source_ops, storage,
 };
+
+mod source_manager;
+use source_manager::SourceUi;
 
 const GOLD: Color32 = Color32::from_rgb(219, 183, 115);
 const MUTED: Color32 = Color32::from_rgb(153, 164, 177);
@@ -27,6 +30,10 @@ enum Event {
     Deployed(DeploymentRecord),
     Created(PathBuf),
     Editor(Pixels, CropRecipe, String),
+    SourcePlanned(source_ops::Plan),
+    SourceFinished(Box<source_ops::Record>, Box<AppState>),
+    DirectoryLoaded(String, Result<Vec<PathBuf>, String>),
+    DirectoryCreated(PathBuf),
     Error(String),
 }
 struct Editor {
@@ -67,6 +74,7 @@ pub struct PortraitApp {
     show_paths: bool,
     install_text: String,
     data_text: String,
+    source: SourceUi,
 }
 impl PortraitApp {
     pub fn new(
@@ -158,8 +166,13 @@ impl PortraitApp {
             show_paths: false,
             install_text,
             data_text,
+            source: SourceUi::default(),
         };
         app.refresh_history();
+        if let Err(e) = source_ops::sync_pending(&app.dir, &mut app.state) {
+            app.messages.push(format!("來源操作狀態同步失敗：{e:#}"));
+        }
+        app.refresh_source_history();
         app.refresh_targets();
         if !app.state.sources.is_empty() {
             app.rescan(&cc.egui_ctx);
@@ -193,6 +206,10 @@ impl PortraitApp {
         status: &str,
         task: impl FnOnce() -> anyhow::Result<Event> + Send + 'static,
     ) {
+        if self.busy || (self.source.blocked && !self.source.working) {
+            self.messages.push("請先完成或恢復目前的來源操作".into());
+            return;
+        }
         self.busy = true;
         self.status = status.into();
         let tx = self.tx.clone();
@@ -208,7 +225,7 @@ impl PortraitApp {
         });
     }
     fn rescan(&mut self, ctx: &egui::Context) {
-        if self.busy {
+        if self.busy || self.source.blocked {
             return;
         }
         self.scanning = true;
@@ -231,6 +248,9 @@ impl PortraitApp {
         });
     }
     fn add_source(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if self.busy || self.source.blocked {
+            return;
+        }
         if let Err(e) = storage::ensure_safe_path(&path) {
             self.messages.push(e.to_string());
             return;
@@ -285,8 +305,13 @@ impl PortraitApp {
     }
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
+            if let Event::DirectoryLoaded(key, result) = event {
+                self.source.tree_loading.remove(&key);
+                self.source.tree.insert(key, result);
+                continue;
+            }
             if let Event::Progress(p) = event {
-                self.status = format!("掃描：{p}");
+                self.status = p;
                 continue;
             }
             self.busy = false;
@@ -294,6 +319,21 @@ impl PortraitApp {
             match event {
                 Event::Scanned(result) => {
                     self.state.assets = result.assets;
+                    self.state
+                        .mappings
+                        .retain(|m| self.state.assets.iter().any(|a| a.id == m.asset_id));
+                    self.queue.retain_mut(|r| {
+                        if let Some(a) = self.state.assets.iter().find(|a| a.id == r.asset.id) {
+                            r.asset = a.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    self.source.tree.clear();
+                    self.source
+                        .selection
+                        .retain(|id| self.state.assets.iter().any(|a| &a.id == id));
                     self.messages.extend(result.warnings);
                     self.status = format!("掃描完成 · {} 項資源", self.state.assets.len());
                     self.plan = None;
@@ -338,7 +378,20 @@ impl PortraitApp {
                     self.page = 1;
                     self.status = "調整三個裁切框，再另存肖像組".into();
                 }
+                Event::SourcePlanned(plan) => {
+                    self.source.preview = Some(plan);
+                }
+                Event::SourceFinished(record, state) => {
+                    self.source_finished(*record, *state, ctx);
+                }
+                Event::DirectoryCreated(path) => {
+                    self.source.tree.clear();
+                    self.status = format!("已建立目錄：{}", path.display());
+                }
+                Event::DirectoryLoaded(..) => unreachable!(),
                 Event::Error(e) => {
+                    self.source.working = false;
+                    self.refresh_source_history();
                     self.status = "操作未完成".into();
                     self.messages.push(e);
                     self.refresh_history();
@@ -377,7 +430,7 @@ impl PortraitApp {
     fn open_editor(&mut self, path: PathBuf, recipe_path: Option<PathBuf>, ctx: &egui::Context) {
         self.job(ctx, "正在載入原圖…", move || {
             let recipe: CropRecipe = if let Some(r) = recipe_path {
-                storage::read_json(&r)?
+                imaging::load_recipe(&r)?
             } else {
                 CropRecipe {
                     original: path.clone(),
@@ -405,112 +458,10 @@ impl PortraitApp {
         }
     }
     fn sources_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.add_space(10.0);
-        ui.heading("資源來源");
-        ui.label(
-            RichText::new("圖片保留原處，隨時加入新目錄")
-                .small()
-                .color(MUTED),
-        );
-        ui.add_space(10.0);
-        if ui
-            .add_enabled(!self.busy, egui::Button::new("＋ 加入來源目錄"))
-            .clicked()
-            && let Some(path) = rfd::FileDialog::new().pick_folder()
-        {
-            self.add_source(path, ctx);
-        }
-        if ui
-            .add_enabled(!self.busy, egui::Button::new("重新掃描全部來源"))
-            .clicked()
-        {
-            self.rescan(ctx);
-        }
-        ui.separator();
-        if ui
-            .selectable_label(
-                self.source_filter.is_empty(),
-                format!("全部資源  ({})", self.state.assets.len()),
-            )
-            .clicked()
-        {
-            self.source_filter.clear();
-        }
-        let sources = self.state.sources.clone();
-        let mut remove = None;
-        for source in &sources {
-            let count = self
-                .state
-                .assets
-                .iter()
-                .filter(|a| a.source_id == source.id)
-                .count();
-            let name = if source.id == "managed-library" {
-                "我的製作".into()
-            } else {
-                source
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string()
-            };
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(self.source_filter == source.id, format!("{name} ({count})"))
-                    .on_hover_text(source.path.display().to_string())
-                    .clicked()
-                {
-                    self.source_filter = source.id.clone();
-                }
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new("×").small())
-                    .on_hover_text("移除來源索引，保留檔案")
-                    .clicked()
-                {
-                    remove = Some(source.id.clone());
-                }
-            });
-        }
-        if let Some(id) = remove {
-            self.state.sources.retain(|s| s.id != id);
-            self.state.assets.retain(|a| a.source_id != id);
-            self.queue.retain(|r| r.asset.source_id != id);
-            self.plan = None;
-            if self.source_filter == id {
-                self.source_filter.clear();
-            }
-            self.save();
-        }
-        if sources.is_empty() {
-            ui.add_space(14.0);
-            ui.label("從目前遊戲的素材開始：");
-            if ui
-                .add_enabled(!self.busy, egui::Button::new("加入遊戲 Mods 目錄"))
-                .clicked()
-            {
-                self.add_source(self.state.game_install.join("Mods"), ctx);
-            }
-        }
-        ui.add_space(20.0);
-        ui.separator();
-        if ui
-            .add_enabled(!self.busy, egui::Button::new("單張原圖製作肖像"))
-            .clicked()
-        {
-            self.choose_original(ctx);
-        }
-        if ui.button("遊戲路徑設定").clicked() {
-            self.show_paths = true;
-        }
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("支援一般、指定角色與 NPC\n僅在按下套用後寫入遊戲目錄")
-                .small()
-                .color(MUTED),
-        );
+        self.manager_sources_panel(ui, ctx);
     }
     fn gallery(&mut self, ui: &mut egui::Ui) {
+        let old_filter = (self.search.clone(), self.quality);
         ui.horizontal(|ui| {
             ui.heading("肖像圖庫");
             ui.add_space(12.0);
@@ -530,6 +481,10 @@ impl PortraitApp {
                     }
                 });
         });
+        if old_filter != (self.search.clone(), self.quality) {
+            self.clear_selection();
+        }
+        self.gallery_toolbar(ui);
         ui.add_space(12.0);
         let query = self.search.to_lowercase();
         let assets: Vec<_> = self
@@ -537,7 +492,19 @@ impl PortraitApp {
             .assets
             .iter()
             .filter(|a| {
-                (self.source_filter.is_empty() || self.source_filter == a.source_id)
+                (self.source.folder.is_some()
+                    || self.source_filter.is_empty()
+                    || self.source_filter == a.source_id)
+                    && self.source.folder.as_ref().is_none_or(|folder| {
+                        if self.source.recursive {
+                            source_ops::within(&a.path, folder)
+                        } else {
+                            a.path
+                                .parent()
+                                .is_some_and(|p| source_ops::key(p) == source_ops::key(folder))
+                                || source_ops::key(&a.path) == source_ops::key(folder)
+                        }
+                    })
                     && (query.is_empty()
                         || a.label.to_lowercase().contains(&query)
                         || a.path.to_string_lossy().to_lowercase().contains(&query))
@@ -550,6 +517,12 @@ impl PortraitApp {
             })
             .cloned()
             .collect();
+        let visible: Vec<String> = assets.iter().map(|a| a.id.clone()).collect();
+        if !ui.ctx().wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::A))
+        {
+            self.source.selection = visible.iter().cloned().collect();
+        }
         if assets.is_empty() {
             ui.add_space(70.0);
             ui.vertical_centered(|ui| {
@@ -567,7 +540,7 @@ impl PortraitApp {
                 for row in range {
                     ui.horizontal(|ui| {
                         for asset in assets.iter().skip(row * columns).take(columns) {
-                            let selected = self.selected.as_deref() == Some(&asset.id);
+                            let selected = self.source.selection.contains(&asset.id);
                             egui::Frame::new()
                                 .fill(if selected {
                                     Color32::from_rgb(56, 49, 37)
@@ -592,7 +565,7 @@ impl PortraitApp {
                                             ui.set_min_height(240.0);
                                             let (rect, response) = ui.allocate_exact_size(
                                                 Vec2::new(144.0, 184.0),
-                                                egui::Sense::click(),
+                                                egui::Sense::click_and_drag(),
                                             );
                                             if let Some(path) = &asset.thumbnail
                                                 && let Some(tex) = self.texture(path)
@@ -621,10 +594,10 @@ impl PortraitApp {
                                                     MUTED,
                                                 );
                                             }
-                                            if response.clicked() {
-                                                self.select(asset.id.clone());
-                                            }
-                                            if ui
+                                            self.asset_interaction(
+                                                ui, response, &asset.id, &visible,
+                                            );
+                                            let name_response = ui
                                                 .add(
                                                     egui::Label::new(
                                                         RichText::new(&asset.label).color(
@@ -636,13 +609,15 @@ impl PortraitApp {
                                                         ),
                                                     )
                                                     .truncate()
-                                                    .sense(egui::Sense::click()),
+                                                    .sense(egui::Sense::click_and_drag()),
                                                 )
-                                                .on_hover_text(asset.path.display().to_string())
-                                                .clicked()
-                                            {
-                                                self.select(asset.id.clone());
-                                            }
+                                                .on_hover_text(asset.path.display().to_string());
+                                            self.asset_interaction(
+                                                ui,
+                                                name_response,
+                                                &asset.id,
+                                                &visible,
+                                            );
                                             let label = if !asset.online {
                                                 "離線"
                                             } else if asset.is_original() {
@@ -1112,7 +1087,7 @@ impl PortraitApp {
         if self.show_paths {
             let mut open = true;
             egui::Window::new("遊戲路徑設定").open(&mut open).resizable(true).default_width(650.0).show(ctx, |ui| {
-                ui.add_enabled_ui(!self.busy, |ui| {
+                ui.add_enabled_ui(!self.busy && !self.source.blocked, |ui| {
                     ui.label("遊戲安裝目錄（含 Wrath.exe；用於提供 Mods 來源候選）"); ui.text_edit_singleline(&mut self.install_text);
                     if ui.button("選擇遊戲安裝目錄").clicked() && let Some(p) = rfd::FileDialog::new().pick_folder() { self.install_text = p.display().to_string(); }
                     ui.label("遊戲使用者資料目錄（Portraits 的上一層）"); ui.text_edit_singleline(&mut self.data_text);
@@ -1189,7 +1164,7 @@ impl eframe::App for PortraitApp {
                 ui.label(RichText::new("WotR").size(27.0).strong().color(GOLD));
                 ui.label(RichText::new("肖像工坊").size(22.0));
                 ui.add_space(30.0);
-                for (i, name) in ["資源圖庫", "裁切製作", "部署清單", "操作紀錄"]
+                for (i, name) in ["資源圖庫", "裁切製作", "部署清單", "部署紀錄", "來源紀錄"]
                     .iter()
                     .enumerate()
                 {
@@ -1217,6 +1192,10 @@ impl eframe::App for PortraitApp {
                 if self.scanning && ui.button("取消掃描").clicked() {
                     self.cancel.store(true, Ordering::Relaxed);
                 }
+                if self.source.working && self.busy && ui.button("在安全階段暫停").clicked()
+                {
+                    self.cancel.store(true, Ordering::Relaxed);
+                }
             });
         });
         if self.page == 0 {
@@ -1230,15 +1209,25 @@ impl eframe::App for PortraitApp {
                 .default_width(300.0)
                 .min_width(270.0)
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.details(ui, ctx));
+                    ui.add_enabled_ui(!self.busy && !self.source.blocked, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.details(ui, ctx));
+                    });
                 });
         }
         egui::CentralPanel::default().show(ctx, |ui| match self.page {
             0 => self.gallery(ui),
-            1 => self.editor_page(ui, ctx),
-            2 => self.deployment_page(ui, ctx),
-            _ => self.history_page(ui, ctx),
+            1 => {
+                ui.add_enabled_ui(!self.source.blocked, |ui| self.editor_page(ui, ctx));
+            }
+            2 => {
+                ui.add_enabled_ui(!self.source.blocked, |ui| self.deployment_page(ui, ctx));
+            }
+            3 => {
+                ui.add_enabled_ui(!self.source.blocked, |ui| self.history_page(ui, ctx));
+            }
+            _ => self.source_history_page(ui, ctx),
         });
         self.dialogs(ctx);
+        self.source_dialogs(ctx);
     }
 }
