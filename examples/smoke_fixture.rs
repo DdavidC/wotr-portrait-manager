@@ -11,6 +11,8 @@ fn main() -> Result<()> {
     let game = root.join("game-data");
     fs::create_dir_all(&source)?;
     fs::create_dir_all(game.join("Portraits/CustomNpcPortraits - 骑士指挥官"))?;
+    fs::create_dir_all(game.join("Portraits - Npc/Aranka"))?;
+    fs::create_dir_all(root.join("fake-install/Mods"))?;
     let original = source.join("晨曦原圖.png");
     let img = RgbImage::from_fn(800, 1100, |x, y| {
         let circle = (x as i32 - 400).pow(2) + (y as i32 - 280).pow(2) < 145_i32.pow(2);
@@ -42,6 +44,19 @@ fn main() -> Result<()> {
         }
     }
     let archive = root.join("organized");
+    let incomplete = source.join("檢視測試/缺件與損壞");
+    fs::create_dir_all(&incomplete)?;
+    fs::write(incomplete.join(Slot::Full.name()), b"not an image")?;
+    img.save(incomplete.join(Slot::Medium.name()))?;
+    let made = source.join("晨曦騎士");
+    fs::copy(&original, made.join("original.source"))?;
+    storage::write_json(
+        &made.join("recipe.json"),
+        &CropRecipe {
+            original: "original.source".into(),
+            frames: [CropFrame::default(); 3],
+        },
+    )?;
     fs::create_dir_all(archive.join("角色分類"))?;
     fs::create_dir_all(source.join("晨曦騎士/附帶空目錄"))?;
     fs::write(

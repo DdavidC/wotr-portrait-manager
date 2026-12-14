@@ -2,15 +2,15 @@
 
 已歸檔任務的查詢方式請參考 [歷史任務索引](tasks/README.md)。
 
-## 歸檔來源管理驗收並升版 0.2.0
+## 歸檔圖庫操作與圖片檢視驗收並升版 0.3.0
 
 - 狀態：`[DONE]`
-- 執行日期：2026-12-11
-- 完成日期：2026-12-11
-- 最小範圍：記錄使用者已驗收來源管理功能，歸檔既有五項已完成工項；將 package minor 版號由 0.1.0 升至 0.2.0。本檔案變更 slice 完成後，依使用者授權 commit 並 push，Git 結果於對話回報。
-- 主要文件：TASKS、歷史 archives／logs／索引、Cargo.toml、Cargo.lock。
-- 驗收方式：核對歸檔內容、日期與連結；執行格式、Clippy、測試及 Release 編譯，確認 Cargo.toml 與 Cargo.lock 版本一致。
-- 驗證責任：Agent 驗證即可；使用者已於 2026-12-11 明確回報前一階段「已經驗收」，本次無新增 UI 行為。
-- 實際結果：五項工項已歸檔至來源管理及工作流程歷史；核對日期、內容、五筆月份索引、無重複項目及有效相對連結後，從 TASKS 移除原紀錄。本次歸檔操作留在 TASKS，不納入本批歸檔。
-- 版本與檢查：Cargo.toml、Cargo.lock 的 package 版本均為 0.2.0；`cargo check --offline`、`cargo fmt --check`、`cargo clippy --all-targets --locked --offline -- -D warnings`、`cargo test --locked --offline`（43 項）、`pwsh -File .\build.ps1 -Offline` 全部通過；Release 產物為 `target/release/wotr-portrait-manager.exe`。
-- 尚待驗證與阻塞：無；不需要新增使用者操作驗證。後續依已授權指示提交並推送。
+- 執行日期：2026-12-14
+- 完成日期：2026-12-14
+- 最小範圍：歸檔七項已完成工項，將 wotr-portrait-manager 從 0.2.0 升至 0.3.0。完成後依授權提交、推送，在對話回報 Git 結果。
+- 主要文件：docs/TASKS.md、歷史索引與歸檔、Cargo.toml、Cargo.lock。
+- 驗收方式：檢查歸檔摘要、日期、索引、連結與重複項目，核對套件版本，執行格式檢查、Clippy、測試及 Windows Release 編譯。
+- 驗證責任：Agent 驗證即可。使用者已於 2026-12-14 確認圖庫功能驗收完成，本次歸檔與升版沒有新增介面行為。
+- 歸檔結果：七項歸檔、月份索引、日期與驗收結果已核對，無重複，20 個相對連結有效。原工項已移出清單，本次歸檔工項留待下次歸檔。
+- 升版結果：Cargo.toml 與 Cargo.lock 的套件版號均為 0.3.0。`cargo check --offline`、`cargo fmt --check`、`cargo clippy --all-targets --locked --offline -- -D warnings`、`cargo test --locked --offline --quiet`（53 項通過）、`pwsh -File .\build.ps1 -Offline` 均通過。預設略過的 Windows Shell 測試已於功能驗收階段另行通過，本次升版未重跑。
+- 尚待驗證與阻塞：無。

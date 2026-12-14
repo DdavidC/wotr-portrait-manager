@@ -2,6 +2,7 @@ use super::*;
 use source_ops::{NameChoice, Operation, Request, Scope};
 
 pub(super) struct SourceUi {
+    before_open: Option<BeforeOpen>,
     pub selection: HashSet<String>,
     anchor: Option<String>,
     pub folder: Option<PathBuf>,
@@ -24,6 +25,7 @@ pub(super) struct SourceUi {
 impl Default for SourceUi {
     fn default() -> Self {
         Self {
+            before_open: None,
             selection: HashSet::new(),
             anchor: None,
             folder: None,
@@ -47,6 +49,15 @@ impl Default for SourceUi {
 }
 #[derive(Clone)]
 struct DragAssets(Vec<String>);
+
+// A double-click's first click has already run the ordinary single-selection path.
+struct BeforeOpen {
+    id: String,
+    selection: HashSet<String>,
+    anchor: Option<String>,
+    selected: Option<String>,
+    target: TargetSpec,
+}
 
 /// Kept separate from pointer handling so the keyboard selection contract is testable.
 fn select_range(
@@ -82,9 +93,34 @@ fn select_range(
 }
 impl PortraitApp {
     pub(super) fn clear_selection(&mut self) {
+        self.source.before_open = None;
         self.source.selection.clear();
         self.source.anchor = None;
         self.selected = None;
+    }
+    fn remember_selection(&mut self, id: &str) {
+        self.source.before_open = (self.source.selection.len() > 1).then(|| BeforeOpen {
+            id: id.to_owned(),
+            selection: self.source.selection.clone(),
+            anchor: self.source.anchor.clone(),
+            selected: self.selected.clone(),
+            target: self.target.clone(),
+        });
+    }
+
+    fn restore_selection(&mut self, id: &str) {
+        if let Some(before) = self
+            .source
+            .before_open
+            .take()
+            .filter(|before| before.id == id)
+        {
+            self.source.selection = before.selection;
+            self.source.anchor = before.anchor;
+            self.selected = before.selected;
+            self.target = before.target;
+            self.refresh_targets();
+        }
     }
     fn source_scope(&self) -> Scope {
         Scope::new(&self.dir, &self.state.sources)
@@ -293,6 +329,16 @@ impl PortraitApp {
             }
             response.context_menu(|ui| {
                 if ui
+                    .add_enabled(
+                        !self.busy && !self.source.blocked,
+                        egui::Button::new("在檔案總管開啟"),
+                    )
+                    .clicked()
+                {
+                    self.open_location(ctx, Location::Folder(path.to_owned()));
+                    ui.close();
+                }
+                if ui
                     .add_enabled(self.source_ready(), egui::Button::new("建立子目錄…"))
                     .clicked()
                 {
@@ -400,9 +446,17 @@ impl PortraitApp {
         visible: &[String],
     ) {
         let ctx = ui.ctx().clone();
-        if response.clicked() {
+        if response.double_clicked() && !self.busy && !self.source.blocked {
+            self.restore_selection(id);
+            self.view_request = Some(id.into());
+        } else if response.clicked() {
             let (ctrl, shift) =
                 ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
+            if !ctrl && !shift {
+                self.remember_selection(id);
+            } else {
+                self.source.before_open = None;
+            }
             select_range(
                 &mut self.source.selection,
                 &mut self.source.anchor,
@@ -431,12 +485,25 @@ impl PortraitApp {
                 );
             }
         }
-        if response.secondary_clicked() && !self.source.selection.contains(id) {
-            self.clear_selection();
-            self.source.selection.insert(id.into());
-            self.select(id.into());
+        if response.secondary_clicked() {
+            self.remember_selection(id);
+            if !self.source.selection.contains(id) {
+                self.source.selection.clear();
+                self.source.anchor = None;
+                self.source.selection.insert(id.into());
+                self.select(id.into());
+            }
         }
         response.context_menu(|ui| {
+            if let Some(asset) = self.state.assets.iter().find(|a| a.id == id).cloned() {
+                self.view_button(ui, &asset);
+                if self.view_request.as_deref() == Some(id) {
+                    self.restore_selection(id);
+                    ui.close();
+                }
+                self.asset_location_button(ui, &asset);
+                ui.separator();
+            }
             if ui
                 .add_enabled(
                     self.source_ready() && self.selection_issue().is_none(),

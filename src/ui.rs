@@ -12,18 +12,22 @@ use std::{
 };
 use wotr_portrait_manager::{
     deploy::{self, DeploymentPlan, DeploymentRecord},
+    explorer::Location,
     imaging,
     model::*,
     scan, source_ops, storage,
 };
 
 mod source_manager;
+mod viewer;
+mod wheel;
 use source_manager::SourceUi;
 
 const GOLD: Color32 = Color32::from_rgb(219, 183, 115);
 const MUTED: Color32 = Color32::from_rgb(153, 164, 177);
 type Pixels = ([usize; 2], Vec<u8>, (u32, u32));
 enum Event {
+    Opened(Result<String, String>),
     Progress(String),
     Scanned(scan::ScanResult),
     Planned(DeploymentPlan),
@@ -75,8 +79,39 @@ pub struct PortraitApp {
     install_text: String,
     data_text: String,
     source: SourceUi,
+    loader: viewer::Loader,
+    viewer: Option<viewer::Viewer>,
+    view_request: Option<String>,
 }
 impl PortraitApp {
+    fn open_location(&mut self, ctx: &egui::Context, location: Location) {
+        self.job(ctx, "正在開啟檔案總管…", move || {
+            Ok(Event::Opened(location.open().map_err(|e| format!("{e:#}"))))
+        });
+    }
+
+    fn open_target(&mut self, ctx: &egui::Context, target: &TargetSpec) {
+        match Location::target(&self.state.game_data, target) {
+            Ok(location) => self.open_location(ctx, location),
+            Err(e) => self.messages.push(e.to_string()),
+        }
+    }
+
+    fn asset_location_button(&mut self, ui: &mut egui::Ui, asset: &PortraitAsset) {
+        let (label, location) = if asset.is_original() {
+            ("在檔案總管中顯示", Location::File(asset.path.clone()))
+        } else {
+            ("開啟資源目錄", Location::Folder(asset.path.clone()))
+        };
+        if ui
+            .add_enabled(!self.busy && !self.source.blocked, egui::Button::new(label))
+            .on_hover_text(asset.path.display().to_string())
+            .clicked()
+        {
+            self.open_location(ui.ctx(), location);
+        }
+    }
+
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         dir: PathBuf,
@@ -167,6 +202,9 @@ impl PortraitApp {
             install_text,
             data_text,
             source: SourceUi::default(),
+            loader: viewer::Loader::default(),
+            viewer: None,
+            view_request: None,
         };
         app.refresh_history();
         if let Err(e) = source_ops::sync_pending(&app.dir, &mut app.state) {
@@ -317,6 +355,14 @@ impl PortraitApp {
             self.busy = false;
             self.scanning = false;
             match event {
+                Event::Opened(result) => {
+                    self.status = result.as_deref().unwrap_or("無法開啟檔案總管").to_owned();
+                    if let Some(view) = self.viewer.as_mut() {
+                        view.notice = result.unwrap_or_else(|message| message);
+                    } else if let Err(message) = result {
+                        self.messages.push(message);
+                    }
+                }
                 Event::Scanned(result) => {
                     self.state.assets = result.assets;
                     self.state
@@ -535,6 +581,7 @@ impl PortraitApp {
         let columns = ((ui.available_width() / 170.0).floor() as usize).max(1);
         let rows = assets.len().div_ceil(columns);
         egui::ScrollArea::vertical()
+            .id_salt("gallery-results")
             .auto_shrink([false, false])
             .show_rows(ui, 256.0, rows, |ui, range| {
                 for row in range {
@@ -635,6 +682,23 @@ impl PortraitApp {
                     });
                 }
             });
+        if let Some(id) = self.view_request.take()
+            && let Some(index) = assets.iter().position(|a| a.id == id)
+        {
+            self.viewer = Some(viewer::Viewer::new(ui.ctx(), &self.loader, assets, index));
+            ui.ctx().request_repaint();
+        }
+    }
+    fn view_button(&mut self, ui: &mut egui::Ui, asset: &PortraitAsset) {
+        if ui
+            .add_enabled(
+                !self.busy && !self.source.blocked,
+                egui::Button::new("查看圖片"),
+            )
+            .clicked()
+        {
+            self.view_request = Some(asset.id.clone());
+        }
     }
     fn details(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.heading("圖片與用途");
@@ -649,6 +713,8 @@ impl PortraitApp {
             return;
         };
         ui.label(RichText::new(&asset.label).strong().color(GOLD));
+        self.view_button(ui, &asset);
+        self.asset_location_button(ui, &asset);
         ui.label(
             RichText::new(asset.path.display().to_string())
                 .small()
@@ -736,6 +802,13 @@ impl PortraitApp {
         match deploy::target_path(&self.state.game_data, &self.target) {
             Ok(p) => {
                 ui.label(RichText::new(p.display().to_string()).small().color(GOLD));
+                if ui
+                    .button("開啟遊戲目標目錄")
+                    .on_hover_text(p.display().to_string())
+                    .clicked()
+                {
+                    self.open_target(ctx, &self.target.clone());
+                }
             }
             Err(e) => {
                 ui.colored_label(Color32::LIGHT_RED, e.to_string());
@@ -784,6 +857,7 @@ impl PortraitApp {
             );
         }
         let mut remove = None;
+        let mut open_target = None;
         let mut changed = false;
         egui::ScrollArea::vertical()
             .id_salt("queue-scroll")
@@ -818,6 +892,9 @@ impl PortraitApp {
                                             "備份後覆寫",
                                         )
                                         .changed();
+                                    if ui.small_button("開啟遊戲目標目錄").clicked() {
+                                        open_target = Some(request.target.clone());
+                                    }
                                     if ui.small_button("移除").clicked() {
                                         remove = Some(index);
                                     }
@@ -827,6 +904,9 @@ impl PortraitApp {
                     });
                 }
             });
+        if let Some(target) = open_target {
+            self.open_target(ctx, &target);
+        }
         if let Some(i) = remove {
             self.queue.remove(i);
             changed = true;
@@ -947,7 +1027,7 @@ impl PortraitApp {
                 if ui.button("置中重設").clicked() {
                     frame = CropFrame::default();
                 }
-                ui.label("點擊／拖曳原圖移動裁切中心");
+                ui.label("點擊／拖曳調整中心，滾輪調整倍率");
             });
             ui.horizontal_top(|ui| {
                 let available = Vec2::new(
@@ -961,6 +1041,13 @@ impl PortraitApp {
                     egui::Image::new((editor.texture.id(), shown))
                         .sense(egui::Sense::click_and_drag()),
                 );
+                if response.hovered() && response.enabled() {
+                    let steps = wheel::steps(ui);
+                    if steps != 0.0 {
+                        wheel::crop(&mut frame, steps);
+                        ctx.request_repaint();
+                    }
+                }
                 if (response.clicked() || response.dragged())
                     && let Some(pos) = response.interact_pointer_pos()
                 {
@@ -1150,6 +1237,17 @@ impl PortraitApp {
 impl eframe::App for PortraitApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
+        if let Some(viewer) = &mut self.viewer {
+            let (close, open) = viewer.show(ctx, &self.loader, self.busy);
+            if close {
+                self.viewer = None;
+                ctx.request_repaint();
+            }
+            if let Some(location) = open {
+                self.open_location(ctx, location);
+            }
+            return;
+        }
         if self.busy {
             ctx.request_repaint_after(Duration::from_millis(100));
             if ctx.input(|i| i.viewport().close_requested()) {
@@ -1178,6 +1276,27 @@ impl eframe::App for PortraitApp {
                         },
                     );
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(!self.busy && !self.source.blocked, |ui| {
+                        ui.menu_button("開啟目錄 ▾", |ui| {
+                            for (index, (label, location)) in
+                                Location::shortcuts(&self.state).into_iter().enumerate()
+                            {
+                                if index == 3 {
+                                    ui.separator();
+                                }
+                                if ui
+                                    .button(label)
+                                    .on_hover_text(location.path().display().to_string())
+                                    .clicked()
+                                {
+                                    ui.close();
+                                    self.open_location(ctx, location);
+                                }
+                            }
+                        });
+                    });
+                });
             });
             ui.add_space(6.0);
         });
@@ -1188,7 +1307,8 @@ impl eframe::App for PortraitApp {
                 }
                 ui.add(
                     egui::Label::new(RichText::new(&self.status).small().color(MUTED)).truncate(),
-                );
+                )
+                .on_hover_text(&self.status);
                 if self.scanning && ui.button("取消掃描").clicked() {
                     self.cancel.store(true, Ordering::Relaxed);
                 }
