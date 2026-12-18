@@ -93,6 +93,41 @@ fn app(ctx: &egui::Context, root: &Path, assets: Vec<PortraitAsset>) -> Portrait
 }
 
 #[test]
+fn source_f2_dialog_cancel_and_selection_remap() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), fixture(dir.path()));
+    app.state.sources.push(SourceRoot {
+        id: "fixture".into(),
+        path: dir.path().join("source"),
+    });
+    let id = app.state.assets[0].id.clone();
+    let path = app.state.assets[0].path.clone();
+    app.source.selection.insert(id.clone());
+    app.select(id);
+    render(&ctx, &mut app, vec![key(Key::F2)]);
+    let screen = render(&ctx, &mut app, vec![]);
+    assert!(screen.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("重新命名來源項目"))
+    ));
+    render(&ctx, &mut app, vec![key(Key::Escape)]);
+    assert!(path.is_dir());
+    let plan = rename::preview(
+        &app.dir,
+        &app.state,
+        &[],
+        rename::Item::Source(path),
+        "updated",
+    )
+    .unwrap();
+    let mut changed = app.state.clone();
+    rename::execute(&app.dir, &mut changed, &[], &plan).unwrap();
+    app.finish_rename(&ctx, Some(Box::new(plan)), changed);
+    assert_eq!(app.selected.as_ref(), Some(&app.state.assets[0].id));
+    assert!(app.source.selection.contains(&app.state.assets[0].id));
+}
+
+#[test]
 fn wheel_only_changes_the_active_crop_over_the_editor_image() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
@@ -182,6 +217,130 @@ fn group_layout_detail_recipe_and_broken_siblings() {
     assert!(view.panels[1].picture.as_ref().unwrap().error.is_some());
     assert!(view.panels[2].caption().contains("非標準尺寸"));
     assert_eq!(view.panels[2].size(), egui::vec2(25., 30.));
+}
+
+#[test]
+fn rename_game_through_preview_and_confirm() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), fixture(dir.path()));
+    let old = app.state.game_data.join("Portraits/Alpha");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(app.state.game_data.join("Portraits - Npc")).unwrap();
+    app.game_ui.gallery = game::scan(&app.state.game_data, &app.dir.join("thumbnails"));
+    app.game_ui.loaded = true;
+    app.game_ui.selected = Some(app.game_ui.gallery.entries[0].asset.id.clone());
+    app.page = 5;
+    app.target = app.game_ui.selection().unwrap().asset.suggested.clone();
+    app.queue.push(DeploymentRequest {
+        asset: app.state.assets[0].clone(),
+        target: app.target.clone(),
+        conflict: Conflict::Skip,
+    });
+    app.plan = Some(deploy::plan(&app.state.game_data, &app.queue).unwrap());
+    render(&ctx, &mut app, vec![]);
+    render(&ctx, &mut app, vec![key(Key::F2)]);
+    render(&ctx, &mut app, vec![]);
+    // F2 selects the editable part of the name, so typing replaces it.
+    render(&ctx, &mut app, vec![Input::Text("Beta".into())]);
+    for label in ["預覽影響", "確認更名"] {
+        render(&ctx, &mut app, vec![]);
+        let output = render(&ctx, &mut app, vec![]);
+        let btn = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("找不到 {label}，{}", app.status));
+        render(
+            &ctx,
+            &mut app,
+            vec![Input::PointerMoved(btn), pointer(btn, true)],
+        );
+        render(&ctx, &mut app, vec![pointer(btn, false)]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            assert!(std::time::Instant::now() < deadline);
+            render(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+    }
+    assert!(!old.exists());
+    assert_eq!(app.queue[0].target.name, "Beta");
+    assert_eq!(app.target.name, "Beta");
+    assert!(app.plan.is_none());
+    assert_eq!(app.game_ui.selection().unwrap().asset.label, "Beta");
+}
+
+#[test]
+fn game_gallery_opens_only_viewable_entries_and_keeps_source_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), fixture(dir.path()));
+    app.search = " pack".into();
+    let id = app.state.assets[0].id.clone();
+    app.source.selection.insert(id.clone());
+    let initial = serde_json::to_vec(&app.state).unwrap();
+    let root = &app.state.game_data;
+    fs::create_dir_all(root.join("Portraits/Empty")).unwrap();
+    for name in ["Alice", "Betty"] {
+        let p = root.join("Portraits - Npc").join(name);
+        fs::create_dir_all(&p).unwrap();
+        RgbImage::new(330, 432).save(p.join("Medium.png")).unwrap();
+        fs::copy(
+            app.state.assets[0].path.join("recipe.json"),
+            p.join("recipe.json"),
+        )
+        .unwrap();
+        fs::copy(
+            app.state.assets[0].path.join("original.source"),
+            p.join("original.source"),
+        )
+        .unwrap();
+    }
+    app.game_ui.gallery = game::scan(root, &app.dir.join("thumbnails"));
+    app.game_ui.loaded = true;
+    app.page = 5;
+    render(&ctx, &mut app, vec![]);
+    let out = render(&ctx, &mut app, vec![]);
+    let cards = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == Color32::from_rgb(31, 37, 45) => {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cards.len(), 3);
+    assert!(cards[0].x < cards[1].x);
+    for _ in 0..2 {
+        render(
+            &ctx,
+            &mut app,
+            vec![Input::PointerMoved(cards[0]), pointer(cards[0], true)],
+        );
+        render(&ctx, &mut app, vec![pointer(cards[0], false)]);
+    }
+    let v = app.viewer.as_ref().unwrap();
+    assert_eq!(v.assets.len(), 2);
+    assert_eq!(v.assets[0].label, "Alice");
+    assert!(v.original.is_err());
+    assert!(v.panels[0].optional);
+    render(&ctx, &mut app, vec![key(Key::ArrowRight)]);
+    assert_eq!(app.viewer.as_ref().unwrap().index, 1);
+    render(&ctx, &mut app, vec![key(Key::Escape)]);
+    app.page = 0;
+    render(&ctx, &mut app, vec![]);
+    assert_eq!(app.search, " pack");
+    assert!(app.source.selection.contains(&id));
+    assert_eq!(app.game_ui.selection().unwrap().asset.label, "Alice");
+    assert_eq!(initial, serde_json::to_vec(&app.state).unwrap());
 }
 
 #[test]

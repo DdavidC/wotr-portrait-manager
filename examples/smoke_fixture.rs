@@ -49,6 +49,21 @@ fn main() -> Result<()> {
     fs::write(incomplete.join(Slot::Full.name()), b"not an image")?;
     img.save(incomplete.join(Slot::Medium.name()))?;
     let made = source.join("晨曦騎士");
+    for (folder, slots) in [
+        ("Portraits/Camellia", &Slot::ALL[..]),
+        ("Portraits/CustomNpcPortraits - Camellia", &Slot::ALL[..]),
+        ("Portraits/缺件示例", &[Slot::Medium][..]),
+        ("Portraits - Npc/Aranka", &[Slot::Medium][..]),
+    ] {
+        let to = game.join(folder);
+        fs::create_dir_all(&to)?;
+        for slot in slots {
+            fs::copy(made.join(slot.name()), to.join(slot.name()))?;
+        }
+    }
+    fs::create_dir_all(game.join("Portraits - Npc/異常示例"))?;
+    fs::write(game.join("Portraits - Npc/異常示例/Medium.png"), b"bad")?;
+    fs::create_dir_all(game.join("Portraits - Npc/空目錄"))?;
     fs::copy(&original, made.join("original.source"))?;
     storage::write_json(
         &made.join("recipe.json"),

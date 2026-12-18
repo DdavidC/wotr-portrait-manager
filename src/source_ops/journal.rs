@@ -175,6 +175,7 @@ pub fn execute_with(
     backend: &dyn FileBackend,
 ) -> Result<Record> {
     ensure!(!blocked(&plan.scope.app)?, "請先處理未完成的來源操作");
+    crate::rename::ensure_ready(&plan.scope.app)?;
     ensure!(
         same_roots(&state.sources, &plan.scope.roots),
         "來源設定已改變，請重新預覽"
@@ -558,6 +559,7 @@ pub fn undo_latest(
         .into_iter()
         .find(Record::can_undo)
         .context("沒有可復原的搬移")?;
+    crate::rename::check_restore(app, &r.id)?;
     r.scope.roots = state.sources.clone();
     for i in &mut r.items {
         if i.forward.phase == Phase::Done {

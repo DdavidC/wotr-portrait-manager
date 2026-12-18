@@ -52,3 +52,21 @@
 - 主要文件：`README.md`、`examples/smoke_fixture.rs`、`src/ui/viewer/interaction.rs`。
 - 實際驗證結果：格式、Clippy、53 項自動測試、另行執行的 Windows Shell 測試、Git 格式檢查及離線 Release 編譯通過。核對六項隔離素材、模擬遊戲資料與 Mods 目錄，模擬驗證僅在原圖上滾動才調整目前裁切框。
 - 使用者驗收：2026-12-14 確認檔案總管捷徑、裁切滾輪、大圖與並排檢視、翻頁及圖庫狀態還原通過。
+
+## 資源更名與遊戲瀏覽 3．遊戲資源瀏覽
+
+- 執行日期：2026-12-18
+- 完成日期：2026-12-18
+- 完成內容：一般、角色與 NPC 肖像獨立於來源圖庫瀏覽，提供搜尋、四種狀態篩選、檢視器及目錄捷徑。列出空目錄，NPC 僅要求 Medium.png。
+- 主要文件：`src/game.rs`、`src/scan.rs`、`src/ui.rs`、`src/ui/game_gallery.rs`、`src/ui/viewer.rs`、`src/ui/viewer/interaction.rs`、`tests/game.rs`、`README.md`。
+- 實際驗證結果：完成格式化，Clippy、3 項遊戲掃描與 11 項 UI 測試通過，涵蓋鎖檔、損壞、空目錄、NPC 規格、翻頁、選取及配對隔離。
+- 使用者驗收：2026-12-18 確認遊戲資源配置、篩選、翻頁、目錄捷徑與切頁狀態驗收通過。
+
+## 資源更名與遊戲瀏覽 4．遊戲端更名與整合驗收
+
+- 執行日期：2026-12-18
+- 完成日期：2026-12-18
+- 完成內容：三類遊戲目錄均可更名，預覽影響後自動同步相符的配對與待部署清單，清除舊預覽。來源名稱與圖片維持原樣。
+- 主要文件：`src/rename.rs`、`src/deploy.rs`、`src/ui/renaming.rs`、`src/ui/game_gallery.rs`、`src/ui/viewer/interaction.rs`、`tests/rename.rs`、`examples/smoke_fixture.rs`、`README.md`。
+- 實際驗證結果：格式、Clippy、69 項自動測試、另行執行的 Windows Shell 測試與離線 Release 編譯通過。核對六筆隔離素材及來源與遊戲路徑，驗證同名跨類別隔離、來源雜湊、部署預覽更新、連續更名、同名取代及圖片遺失的還原保護。
+- 使用者驗收：2026-12-18 確認遊戲端更名、影響提示、配對與部署清單同步、兩端隔離及還原保護驗收通過。

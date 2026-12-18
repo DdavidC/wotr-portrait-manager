@@ -13,11 +13,13 @@ use std::{
 use wotr_portrait_manager::{
     deploy::{self, DeploymentPlan, DeploymentRecord},
     explorer::Location,
-    imaging,
+    game, imaging,
     model::*,
-    scan, source_ops, storage,
+    rename, scan, source_ops, storage,
 };
 
+mod game_gallery;
+mod renaming;
 mod source_manager;
 mod viewer;
 mod wheel;
@@ -30,11 +32,14 @@ enum Event {
     Opened(Result<String, String>),
     Progress(String),
     Scanned(scan::ScanResult),
+    GameScanned(game::Gallery),
     Planned(DeploymentPlan),
     Deployed(DeploymentRecord),
     Created(PathBuf),
     Editor(Pixels, CropRecipe, String),
     SourcePlanned(source_ops::Plan),
+    RenamePreview(Box<rename::Plan>),
+    Renamed(Option<Box<rename::Plan>>, Box<AppState>),
     SourceFinished(Box<source_ops::Record>, Box<AppState>),
     DirectoryLoaded(String, Result<Vec<PathBuf>, String>),
     DirectoryCreated(PathBuf),
@@ -79,6 +84,8 @@ pub struct PortraitApp {
     install_text: String,
     data_text: String,
     source: SourceUi,
+    rename_ui: renaming::RenameUi,
+    game_ui: game_gallery::GameUi,
     loader: viewer::Loader,
     viewer: Option<viewer::Viewer>,
     view_request: Option<String>,
@@ -202,11 +209,18 @@ impl PortraitApp {
             install_text,
             data_text,
             source: SourceUi::default(),
+            rename_ui: Default::default(),
+            game_ui: Default::default(),
             loader: viewer::Loader::default(),
             viewer: None,
             view_request: None,
         };
         app.refresh_history();
+        if let Err(e) = rename::recover(&app.dir, &mut app.state) {
+            app.rename_ui.blocked = Some(format!("更名狀態待確認：{e:#}"));
+            app.refresh_source_history();
+            return app;
+        }
         if let Err(e) = source_ops::sync_pending(&app.dir, &mut app.state) {
             app.messages.push(format!("來源操作狀態同步失敗：{e:#}"));
         }
@@ -363,6 +377,11 @@ impl PortraitApp {
                         self.messages.push(message);
                     }
                 }
+                Event::GameScanned(result) => {
+                    self.status = format!("遊戲資源 · {} 個目錄", result.entries.len());
+                    self.game_ui.gallery = result;
+                    self.game_ui.loaded = true;
+                }
                 Event::Scanned(result) => {
                     self.state.assets = result.assets;
                     self.state
@@ -393,6 +412,7 @@ impl PortraitApp {
                     self.plan = Some(plan);
                 }
                 Event::Deployed(record) => {
+                    self.game_ui.loaded = false;
                     self.status = record.message;
                     self.plan = None;
                     self.queue.clear();
@@ -427,6 +447,11 @@ impl PortraitApp {
                 Event::SourcePlanned(plan) => {
                     self.source.preview = Some(plan);
                 }
+                Event::RenamePreview(plan) => {
+                    self.status = "已完成更名預覽，請核對變更".into();
+                    self.rename_ui.set_preview(plan);
+                }
+                Event::Renamed(plan, state) => self.finish_rename(ctx, plan, *state),
                 Event::SourceFinished(record, state) => {
                     self.source_finished(*record, *state, ctx);
                 }
@@ -436,6 +461,11 @@ impl PortraitApp {
                 }
                 Event::DirectoryLoaded(..) => unreachable!(),
                 Event::Error(e) => {
+                    if self.rename_ui.handle_error(&self.dir, &e) {
+                        self.plan = None;
+                        self.status = "更名未完成".into();
+                        continue;
+                    }
                     self.source.working = false;
                     self.refresh_source_history();
                     self.status = "操作未完成".into();
@@ -564,6 +594,14 @@ impl PortraitApp {
             .cloned()
             .collect();
         let visible: Vec<String> = assets.iter().map(|a| a.id.clone()).collect();
+        // A rename can remove a previously visible match from the active search.
+        if !query.is_empty() {
+            let shown: HashSet<_> = visible.iter().collect();
+            self.source.selection.retain(|id| shown.contains(id));
+            if self.selected.as_ref().is_some_and(|id| !shown.contains(id)) {
+                self.selected = None;
+            }
+        }
         if !ui.ctx().wants_keyboard_input()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::A))
         {
@@ -714,6 +752,7 @@ impl PortraitApp {
         };
         ui.label(RichText::new(&asset.label).strong().color(GOLD));
         self.view_button(ui, &asset);
+        self.rename_button(ui, rename::Item::Source(asset.path.clone()));
         self.asset_location_button(ui, &asset);
         ui.label(
             RichText::new(asset.path.display().to_string())
@@ -1182,7 +1221,7 @@ impl PortraitApp {
                     if ui.button("儲存路徑").clicked() {
                         let root = PathBuf::from(&self.data_text); let install = PathBuf::from(&self.install_text);
                         match storage::ensure_safe_path(&root).and_then(|_| storage::ensure_safe_path(&install)) {
-                            Ok(()) => { self.state.game_data = root; self.state.game_install = install; self.plan = None; self.save(); self.refresh_targets(); self.show_paths = false; },
+                            Ok(()) => { self.game_ui=Default::default(); self.state.game_data = root; self.state.game_install = install; self.plan = None; self.save(); self.refresh_targets(); self.show_paths = false; },
                             Err(e) => self.messages.push(e.to_string()),
                         }
                     }
@@ -1256,16 +1295,26 @@ impl eframe::App for PortraitApp {
                     .push("請等待背景操作完成；掃描可先取消。".into());
             }
         }
+        if self.rename_ui.blocked.is_some() {
+            self.retry_rename_panel(ctx);
+            return;
+        }
+        self.rename_shortcut(ctx);
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("WotR").size(27.0).strong().color(GOLD));
                 ui.label(RichText::new("肖像工坊").size(22.0));
-                ui.add_space(30.0);
-                for (i, name) in ["資源圖庫", "裁切製作", "部署清單", "部署紀錄", "來源紀錄"]
-                    .iter()
-                    .enumerate()
-                {
+                ui.spacing_mut().button_padding.x = 7.;
+                ui.spacing_mut().item_spacing.x = 5.;
+                for (i, name) in [
+                    (0, "資源圖庫"),
+                    (5, "遊戲資源"),
+                    (1, "裁切製作"),
+                    (2, "部署清單"),
+                    (3, "部署紀錄"),
+                    (4, "來源紀錄"),
+                ] {
                     ui.selectable_value(
                         &mut self.page,
                         i,
@@ -1334,6 +1383,12 @@ impl eframe::App for PortraitApp {
                     });
                 });
         }
+        if self.page == 5 {
+            self.game_gallery(ctx);
+            self.dialogs(ctx);
+            self.rename_dialog(ctx);
+            return;
+        }
         egui::CentralPanel::default().show(ctx, |ui| match self.page {
             0 => self.gallery(ui),
             1 => {
@@ -1349,5 +1404,6 @@ impl eframe::App for PortraitApp {
         });
         self.dialogs(ctx);
         self.source_dialogs(ctx);
+        self.rename_dialog(ctx);
     }
 }

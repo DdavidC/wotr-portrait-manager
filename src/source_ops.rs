@@ -11,7 +11,7 @@ use std::{
 pub const TEMP_PREFIX: &str = ".wpm-source-";
 
 mod journal;
-mod platform;
+pub(crate) mod platform;
 pub use journal::*;
 
 pub fn key(path: &Path) -> String {

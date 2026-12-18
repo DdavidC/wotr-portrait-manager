@@ -44,6 +44,7 @@ enum Mode {
 
 struct Panel {
     slot: Option<Slot>,
+    optional: bool,
     picture: Option<Picture>,
 }
 
@@ -58,7 +59,11 @@ impl Panel {
     }
     fn caption(&self) -> String {
         let Some(pic) = &self.picture else {
-            return format!("{} · 缺少", self.slot.map_or("原圖", Slot::name));
+            return format!(
+                "{} · {}",
+                self.slot.map_or("原圖", Slot::name),
+                if self.optional { "選用" } else { "缺少" }
+            );
         };
         let name = pic.path.file_name().unwrap_or_default().to_string_lossy();
         if pic.error.is_some() {
@@ -106,6 +111,7 @@ fn dimensions(panels: &[Panel]) -> Vec2 {
 }
 
 pub(super) struct Viewer {
+    game: bool,
     assets: Vec<PortraitAsset>,
     index: usize,
     mode: Mode,
@@ -122,7 +128,18 @@ impl Viewer {
         assets: Vec<PortraitAsset>,
         index: usize,
     ) -> Self {
+        Self::open(ctx, loader, assets, index, false)
+    }
+
+    pub(super) fn open(
+        ctx: &egui::Context,
+        loader: &Loader,
+        assets: Vec<PortraitAsset>,
+        index: usize,
+        game: bool,
+    ) -> Self {
         let mut view = Self {
+            game,
             assets,
             index,
             mode: Mode::Original,
@@ -141,7 +158,11 @@ impl Viewer {
         }
         self.index = index;
         let asset = &self.assets[index];
-        self.original = source_original(asset).map_err(|e| format!("{e:#}"));
+        self.original = if self.game {
+            Err("遊戲資源只檢視規格圖".into())
+        } else {
+            source_original(asset).map_err(|e| format!("{e:#}"))
+        };
         self.change(
             ctx,
             loader,
@@ -175,6 +196,7 @@ impl Viewer {
             });
             self.panels.push(Panel {
                 slot: None,
+                optional: false,
                 picture,
             });
         } else {
@@ -182,6 +204,9 @@ impl Viewer {
                 if mode == Mode::Group || mode == Mode::Detail(slot) {
                     self.panels.push(Panel {
                         slot: Some(slot),
+                        optional: self.game
+                            && asset.suggested.kind == TargetKind::Npc
+                            && slot != Slot::Medium,
                         picture: asset.slots[slot.index()].as_ref().map(load),
                     });
                 }
@@ -269,7 +294,8 @@ impl Viewer {
                     if self.mode != Mode::Group && ui.button("返回並排").clicked() {
                         switch = Some(Mode::Group);
                     }
-                    if self.mode != Mode::Original
+                    if !self.game
+                        && self.mode != Mode::Original
                         && ui
                             .add_enabled(self.original.is_ok(), egui::Button::new("查看製作原圖"))
                             .on_disabled_hover_text(
@@ -361,7 +387,11 @@ impl Viewer {
                         painter.with_clip_rect(area.intersect(rect)).text(
                             area.center(),
                             egui::Align2::CENTER_CENTER,
-                            "缺少圖片",
+                            if panel.optional {
+                                "選用尺寸"
+                            } else {
+                                "缺少圖片"
+                            },
                             egui::FontId::proportional(14.),
                             MUTED,
                         );

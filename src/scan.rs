@@ -42,7 +42,7 @@ pub fn suggest(path: &Path) -> TargetSpec {
             .to_string(),
     }
 }
-fn inspect(path: &Path) -> ImageInfo {
+pub(crate) fn inspect(path: &Path) -> ImageInfo {
     match imaging::decode(path) {
         Ok((i, png)) => ImageInfo {
             path: path.to_path_buf(),
@@ -60,7 +60,7 @@ fn inspect(path: &Path) -> ImageInfo {
         },
     }
 }
-fn thumbnail(path: &Path, cache: &Path) -> Result<PathBuf> {
+pub(crate) fn thumbnail(path: &Path, cache: &Path) -> Result<PathBuf> {
     let digest = storage::hash_file(path)?;
     let out = cache.join(format!("{digest}.png"));
     if !out.is_file() {

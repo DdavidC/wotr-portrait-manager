@@ -1,7 +1,9 @@
 pub mod deploy;
 pub mod explorer;
+pub mod game;
 pub mod imaging;
 pub mod model;
+pub mod rename;
 pub mod scan;
 pub mod source_ops;
 pub mod storage;

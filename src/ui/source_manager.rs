@@ -149,7 +149,7 @@ impl PortraitApp {
         }
         None
     }
-    fn source_ready(&self) -> bool {
+    pub(super) fn source_ready(&self) -> bool {
         !self.busy
             && !self.source.blocked
             && !self.history_error
@@ -328,6 +328,9 @@ impl PortraitApp {
                 }
             }
             response.context_menu(|ui| {
+                if !root && self.rename_button(ui, rename::Item::Source(path.into())) {
+                    ui.close();
+                }
                 if ui
                     .add_enabled(
                         !self.busy && !self.source.blocked,
@@ -502,6 +505,9 @@ impl PortraitApp {
                     ui.close();
                 }
                 self.asset_location_button(ui, &asset);
+                if self.rename_button(ui, rename::Item::Source(asset.path.clone())) {
+                    ui.close();
+                }
                 ui.separator();
             }
             if ui
@@ -618,6 +624,36 @@ impl PortraitApp {
         } else {
             self.rescan(ctx);
         }
+    }
+    pub(super) fn source_dialog_open(&self) -> bool {
+        self.source.new_folder.is_some()
+            || self.source.preview.is_some()
+            || self.source.confirm_undo
+    }
+
+    pub(super) fn remap_selection(&mut self, plan: &rename::Plan) {
+        let ids = source_ops::apply_changes(&mut self.state, &plan.changes());
+        let remap = |id: String| ids.get(&id).cloned().flatten().unwrap_or(id);
+        self.source.selection = self.source.selection.drain().map(remap).collect();
+        self.source.anchor = self.source.anchor.take().map(remap);
+        self.selected = self.selected.take().map(remap);
+        self.source.before_open = None;
+        self.source.tree.clear();
+        self.source.tree_loading.clear();
+        if let Some(folder) = &self.source.folder
+            && let Some(new) = source_ops::relocated(folder, &plan.from, &plan.to)
+        {
+            self.source.folder = Some(new);
+        }
+        self.source.expanded = self
+            .source
+            .expanded
+            .drain()
+            .map(|k| {
+                source_ops::relocated(Path::new(&k), &plan.from, &plan.to)
+                    .map_or(k, |p| source_ops::key(&p))
+            })
+            .collect();
     }
     pub(super) fn source_dialogs(&mut self, ctx: &egui::Context) {
         if let Some(parent) = self.source.new_folder.clone() {

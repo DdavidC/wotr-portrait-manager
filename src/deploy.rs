@@ -260,6 +260,7 @@ fn validate_record(dir: &Path, r: &DeploymentRecord) -> Result<()> {
     Ok(())
 }
 pub fn execute(dir: &Path, plan: &DeploymentPlan) -> Result<DeploymentRecord> {
+    crate::rename::ensure_ready(dir)?;
     storage::ensure_safe_path(dir)?;
     let previous = records(dir)?;
     if previous.iter().any(|r| needs_recovery(&r.status)) {
@@ -459,6 +460,19 @@ pub fn undo_latest(dir: &Path) -> Result<DeploymentRecord> {
         .into_iter()
         .find(|r| r.status == Status::Committed)
         .context("沒有可還原的部署")?;
+    if crate::rename::check_restore(dir, &r.id)? {
+        // A fresh undo must not mistake a missing image for a completed step
+        // of an interrupted restore. Keep the entire batch available for retry.
+        validate_record(dir, &r)?;
+        for file in &r.files {
+            if current_hash(&file.planned.dest)? != file.planned.after {
+                bail!(
+                    "改回原名後圖片內容不符，停止還原：{}",
+                    file.planned.dest.display()
+                );
+            }
+        }
+    }
     restore(dir, &mut r, true)?;
     Ok(r)
 }

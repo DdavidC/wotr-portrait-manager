@@ -7,8 +7,8 @@
 | 類別 | 範圍 |
 | --- | --- |
 | [工作流程](archives/workflow.md) | Agent 工作規則、文件治理與任務流程的調整 |
-| [來源管理](archives/source-management.md) | 圖庫目錄、多選、來源搬移與回收、紀錄及恢復 |
-| [圖庫操作與圖片檢視](archives/gallery.md) | 檔案總管捷徑、裁切操作與圖片瀏覽 |
+| [來源管理](archives/source-management.md) | 圖庫目錄、多選、共用更名機制、來源更名、搬移與回收、紀錄及恢復 |
+| [圖庫操作與圖片檢視](archives/gallery.md) | 檔案總管捷徑、裁切操作、圖片檢視、遊戲資源瀏覽與更名 |
 
 ## 時間索引
 

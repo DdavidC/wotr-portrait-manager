@@ -36,3 +36,20 @@
 - Agent 驗證：核心 19 項、來源管理 23 項、UI 選取 1 項，共 43 項測試通過；`cargo fmt --check`、`cargo clippy --all-targets --locked --offline -- -D warnings`、`pwsh -File .\build.ps1 -Offline` 及 Git 格式檢查通過。Release 產物為 `target/release/wotr-portrait-manager.exe`；真實跨 C:／E: 搬移、復原及回收筒測試成功。
 - 使用者確認：2026-12-11 明確回報「已經驗收」，來源管理及 UI 必要驗收完成，包括先前因桌面自動化限制而保留的操作驗收。
 - 完成時待驗證與阻塞：無；使用者另要求歸檔、minor 升版、commit 與 push，另列發布工項。
+
+## 資源更名與遊戲瀏覽 1．共用更名機制與資料保護
+
+- 執行日期：2026-12-18
+- 完成日期：2026-12-18
+- 完成內容：共用名稱與路徑檢查，依快照核對後在同一父目錄執行不覆寫更名。用待同步紀錄支援重啟重試。更名無專用復原，受影響的舊批次須先改回原名，再核對項目與內容。
+- 主要文件：`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`src/rename.rs`、`src/source_ops.rs`、`src/source_ops/journal.rs`、`src/deploy.rs`、`tests/rename.rs`。
+- 實際驗證結果：Cargo 檢查、格式、Clippy 及 59 項測試通過，Shell 測試預設略過。新增 6 項測試涵蓋重名與大小寫、鎖檔、重疊、外部變更、寫入失敗後重啟及舊紀錄還原。
+
+## 資源更名與遊戲瀏覽 2．來源圖庫更名
+
+- 執行日期：2026-12-18
+- 完成日期：2026-12-18
+- 完成內容：從目錄樹、縮圖、詳情及 F2 預覽或取消更名。單圖保留副檔名，肖像組整組更名。同步子項目路徑、選取、配對及清單，保留部署目標。
+- 主要文件：`src/ui.rs`、`src/ui/renaming.rs`、`src/ui/source_manager.rs`、`src/ui/viewer/interaction.rs`、`tests/rename.rs`、`README.md`。
+- 實際驗證結果：格式、Clippy、10 項 UI 與 8 項更名測試通過，涵蓋選取、取消、清單、子項目配對、重掃、缺件組與製作原圖。
+- 使用者驗收：2026-12-18 確認來源更名、取消、衝突提示、裁切重編與選取驗收通過。
